@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Activity, Bluetooth, ShieldAlert, Cpu, Share2, Zap, Server, ChevronRight } from 'lucide-react';
+import { Activity, Bluetooth, Cpu, Share2, ChevronRight } from 'lucide-react';
 
 // --- Types ---
 interface LogEntry {
@@ -23,10 +23,8 @@ interface Stat {
 
 // --- Components ---
 
-const SignalVisualizer = ({ isAnomalyDetected }: { isAnomalyDetected: boolean }) => {
+const SignalVisualizer = ({ values, isAnomalyDetected, connected }: { values: number[]; isAnomalyDetected: boolean; connected: boolean }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const points = useRef<{ x: number; y: number; anomaly: boolean }[]>([]);
-  const frameRef = useRef<number>(0);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -34,81 +32,68 @@ const SignalVisualizer = ({ isAnomalyDetected }: { isAnomalyDetected: boolean })
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const render = () => {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      
-      // Generate next point
-      const now = Date.now() / 1000;
-      const baseValue = canvas.height / 2;
-      const noise = (Math.sin(now * 5) * 30) + (Math.sin(now * 12) * 10);
-      const anomalyPeak = isAnomalyDetected ? (Math.sin(now * 20) * 80) : 0;
-      
-      const nextY = baseValue + noise + anomalyPeak;
-      points.current.push({ x: canvas.width, y: nextY, anomaly: isAnomalyDetected });
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const visible = values.slice(-200);
+    if (visible.length === 0) return;
 
-      if (points.current.length > 200) {
-        points.current.shift();
-      }
+    const min = Math.min(...visible);
+    const max = Math.max(...visible);
+    const range = max - min || 1;
+    const padding = 24;
+    const toY = (value: number) => padding + (1 - (value - min) / range) * (canvas.height - padding * 2);
 
-      // Update points x-position
-      points.current = points.current.map(p => ({ ...p, x: p.x - 2 }));
-
-      // Draw path
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 4; i++) {
+      const y = (canvas.height / 4) * i;
       ctx.beginPath();
-      ctx.lineWidth = 2;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-
-      for (let i = 0; i < points.current.length; i++) {
-        const p = points.current[i];
-        if (i === 0) {
-          ctx.moveTo(p.x, p.y);
-        } else {
-          ctx.lineTo(p.x, p.y);
-        }
-      }
-
-      // Stroke style based on activity
-      const gradient = ctx.createLinearGradient(0, 0, canvas.width, 0);
-      gradient.addColorStop(0, 'rgba(124, 58, 237, 0)');
-      gradient.addColorStop(0.5, isAnomalyDetected ? '#f59e0b' : '#7c3aed');
-      gradient.addColorStop(1, isAnomalyDetected ? '#f59e0b' : '#7c3aed');
-      
-      ctx.strokeStyle = gradient;
+      ctx.moveTo(0, y);
+      ctx.lineTo(canvas.width, y);
       ctx.stroke();
+    }
 
-      // Highlight anomalies
-      points.current.forEach((p, i) => {
-        if (p.anomaly && i % 5 === 0) {
-          ctx.shadowBlur = 15;
-          ctx.shadowColor = '#f59e0b';
-          ctx.fillStyle = '#f59e0b';
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.shadowBlur = 0;
-        }
-      });
+    ctx.beginPath();
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    visible.forEach((value, index) => {
+      const x = visible.length === 1 ? canvas.width : (index / (visible.length - 1)) * canvas.width;
+      const y = toY(value);
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    const gradient = ctx.createLinearGradient(0, 0, canvas.width, 0);
+    gradient.addColorStop(0, 'rgba(124, 58, 237, 0)');
+    gradient.addColorStop(0.5, isAnomalyDetected ? '#f59e0b' : '#7c3aed');
+    gradient.addColorStop(1, isAnomalyDetected ? '#f59e0b' : '#7c3aed');
+    ctx.strokeStyle = gradient;
+    ctx.stroke();
 
-      frameRef.current = requestAnimationFrame(render);
-    };
-
-    frameRef.current = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(frameRef.current);
-  }, [isAnomalyDetected]);
+    const last = visible[visible.length - 1];
+    ctx.shadowBlur = isAnomalyDetected ? 18 : 8;
+    ctx.shadowColor = isAnomalyDetected ? '#f59e0b' : '#7c3aed';
+    ctx.fillStyle = isAnomalyDetected ? '#f59e0b' : '#7c3aed';
+    ctx.beginPath();
+    ctx.arc(canvas.width - 2, toY(last), 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  }, [values, isAnomalyDetected]);
 
   return (
     <div className="relative w-full h-full flex items-center justify-center overflow-hidden">
-      <canvas 
-        ref={canvasRef} 
-        width={800} 
-        height={300} 
-        className="w-full h-auto opacity-80"
-      />
-      
+      <canvas ref={canvasRef} width={800} height={300} className="w-full h-auto opacity-80" />
+
+      {!connected && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/20 pointer-events-none">
+          <Bluetooth size={28} className="text-white/30 mb-3" />
+          <p className="font-mono text-[11px] uppercase tracking-widest text-white/40">No BLE sensor connected</p>
+          <p className="font-mono text-[9px] text-white/25 mt-1">Connect a device to stream real GATT notifications.</p>
+        </div>
+      )}
+
       <AnimatePresence>
         {isAnomalyDetected && (
-          <motion.div 
+          <motion.div
             initial={{ opacity: 0, scale: 0.8 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.8 }}
@@ -126,45 +111,124 @@ const SignalVisualizer = ({ isAnomalyDetected }: { isAnomalyDetected: boolean })
 
 export default function App() {
   const [logs, setLogs] = useState<LogEntry[]>([
-    { id: '1', timestamp: '14:22:01', message: 'GATT Connection established', type: 'success' },
-    { id: '2', timestamp: '14:22:05', message: 'Handshake sequence [OK]', type: 'info' },
-    { id: '3', timestamp: '14:22:08', message: 'Inference buffer populated', type: 'info' },
+    { id: crypto.randomUUID(), timestamp: new Date().toLocaleTimeString('en-GB', { hour12: false }), message: 'Web Bluetooth idle. No BLE sensor connected.', type: 'info' },
   ]);
   const [isAnomalyDetected, setIsAnomalyDetected] = useState(false);
-  const [stats, setStats] = useState({
-    signals: 2441,
-    anomalies: 14,
-    precision: 99.8,
-    serverLoad: 0
-  });
+  const [connectionStatus, setConnectionStatus] = useState<'disconnected' | 'connecting' | 'connected' | 'error'>('disconnected');
+  const [deviceName, setDeviceName] = useState<string | null>(null);
+  const [serviceCount, setServiceCount] = useState(0);
+  const [signalValues, setSignalValues] = useState<number[]>([]);
+  const [stats, setStats] = useState({ signals: 0, anomalies: 0 });
+  const deviceRef = useRef<any>(null);
+  const anomalyWindowRef = useRef<number[]>([]);
 
   const addLog = (message: string, type: 'info' | 'warning' | 'success' = 'info') => {
-    const now = new Date();
-    const timestamp = now.toLocaleTimeString('en-GB', { hour12: false }).split(' ')[0];
-    setLogs(prev => [{ id: Math.random().toString(36).substr(2, 9), timestamp, message, type }, ...prev].slice(0, 15));
+    const timestamp = new Date().toLocaleTimeString('en-GB', { hour12: false });
+    setLogs(prev => [{ id: crypto.randomUUID(), timestamp, message, type }, ...prev].slice(0, 15));
   };
 
-  // Simulate periodic activity
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setStats(prev => ({ ...prev, signals: prev.signals + Math.floor(Math.random() * 5) }));
-      
-      // Randomly trigger anomaly
-      if (Math.random() > 0.95 && !isAnomalyDetected) {
-        setIsAnomalyDetected(true);
-        setStats(prev => ({ ...prev, anomalies: prev.anomalies + 1 }));
-        addLog('RECON_ERR > 0.85 Threshold', 'warning');
-        addLog('FLAG: SIGNAL_ANOMALY_DETECTED', 'warning');
-        
-        setTimeout(() => {
-          setIsAnomalyDetected(false);
-          addLog('Resuming AI monitor', 'info');
-        }, 3000);
-      }
-    }, 2000);
+  const handleNotification = (event: Event) => {
+    const characteristic = event.target as any;
+    const value = characteristic?.value as DataView | undefined;
+    if (!value || value.byteLength === 0) return;
 
-    return () => clearInterval(interval);
-  }, [isAnomalyDetected]);
+    const sample = value.byteLength >= 2 ? value.getUint16(0, true) : value.getUint8(0);
+    const samples = anomalyWindowRef.current;
+    samples.push(sample);
+    if (samples.length > 60) samples.shift();
+
+    let anomaly = false;
+    if (samples.length >= 20) {
+      const mean = samples.reduce((total, item) => total + item, 0) / samples.length;
+      const variance = samples.reduce((total, item) => total + (item - mean) ** 2, 0) / samples.length;
+      const std = Math.sqrt(variance);
+      anomaly = std > 0 && Math.abs(sample - mean) > 3 * std;
+    }
+
+    setSignalValues(prev => [...prev, sample].slice(-500));
+    setStats(prev => ({ signals: prev.signals + 1, anomalies: prev.anomalies + (anomaly ? 1 : 0) }));
+
+    if (anomaly) {
+      setIsAnomalyDetected(true);
+      addLog(`ANOMALY: ${sample} exceeds 3σ rolling threshold`, 'warning');
+      globalThis.setTimeout(() => setIsAnomalyDetected(false), 2000);
+    }
+  };
+
+  const connectSensor = async () => {
+    const bluetooth = (navigator as any).bluetooth;
+    if (!bluetooth) {
+      addLog('Web Bluetooth is unavailable. Use a Chromium browser with Bluetooth access.', 'warning');
+      return;
+    }
+    setConnectionStatus('connecting');
+    addLog('Requesting a BLE device from the browser chooser...', 'info');
+    try {
+      const device = await bluetooth.requestDevice({ acceptAllDevices: true });
+      deviceRef.current = device;
+      device.addEventListener('gattserverdisconnected', () => {
+        setConnectionStatus('disconnected');
+        addLog('BLE device disconnected. Monitoring stopped.', 'warning');
+      });
+      const server = await device.gatt?.connect();
+      if (!server) throw new Error('GATT server connection failed.');
+      const services = await server.getPrimaryServices();
+      let streams = 0;
+      for (const service of services) {
+        const characteristics = await service.getCharacteristics();
+        for (const characteristic of characteristics) {
+          if (characteristic.properties.notify || characteristic.properties.indicate) {
+            await characteristic.startNotifications();
+            characteristic.addEventListener('characteristicvaluechanged', handleNotification);
+            streams++;
+          }
+        }
+      }
+      if (streams === 0) throw new Error('No notifiable GATT characteristic was found on this device.');
+      setDeviceName(device.name || 'Unnamed BLE device');
+      setServiceCount(services.length);
+      setConnectionStatus('connected');
+      addLog(`BLE connected: ${device.name || 'unnamed device'} (${services.length} services, ${streams} streams).`, 'success');
+    } catch (error) {
+      setConnectionStatus('error');
+      addLog(`BLE connection failed: ${error instanceof Error ? error.message : String(error)}`, 'warning');
+    }
+  };
+
+  const disconnectSensor = () => {
+    deviceRef.current?.gatt?.disconnect();
+    deviceRef.current = null;
+    setConnectionStatus('disconnected');
+    setDeviceName(null);
+    setServiceCount(0);
+    addLog('BLE sensor disconnected by operator.', 'info');
+  };
+
+  const exportSignalCsv = () => {
+    if (signalValues.length === 0) {
+      addLog('No signal samples are available to export.', 'warning');
+      return;
+    }
+    const csv = ['sample,value', ...signalValues.map((value, index) => `${index},${value}`)].join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `anosera-signals-${new Date().toISOString().replace(/[:.]/g, '-')}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    addLog(`Exported ${signalValues.length} BLE sample(s) to CSV.`, 'success');
+  };
+
+  useEffect(() => () => {
+    deviceRef.current?.gatt?.disconnect();
+  }, []);
+
+  const mean = useMemo(() => signalValues.length ? signalValues.reduce((total, value) => total + value, 0) / signalValues.length : null, [signalValues]);
+  const stdDev = useMemo(() => {
+    if (signalValues.length === 0 || mean === null) return null;
+    return Math.sqrt(signalValues.reduce((total, value) => total + (value - mean) ** 2, 0) / signalValues.length);
+  }, [signalValues, mean]);
+  const statusColor = connectionStatus === 'connected' ? '#00ff88' : connectionStatus === 'connecting' ? '#f59e0b' : '#ff4488';
 
   return (
     <div className="relative w-full h-screen bg-bg text-[#e8e0ff] select-none">
@@ -188,10 +252,10 @@ export default function App() {
             </div>
             <div className="font-mono text-xs text-accent-c flex items-center gap-2">
               <span className="flex h-2 w-2 relative">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#00ff88] opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-[#00ff88]"></span>
+                {connectionStatus === 'connected' && <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75" style={{ backgroundColor: statusColor }}></span>}
+                <span className="relative inline-flex rounded-full h-2 w-2" style={{ backgroundColor: statusColor }}></span>
               </span>
-              SYSTEM STATUS: <span className="text-[#00ff88] font-bold">WATCHING</span>
+              SYSTEM STATUS: <span className="font-bold" style={{ color: statusColor }}>{connectionStatus.toUpperCase()}</span>
             </div>
           </div>
         </header>
@@ -204,16 +268,16 @@ export default function App() {
             </h3>
             <div className="space-y-3">
               <div className="group">
-                <span className="spec-label">Model Architecture</span>
-                <span className="spec-value group-hover:text-accent-p transition-colors">LSTM-Autoencoder</span>
+                <span className="spec-label">Detector</span>
+                <span className="spec-value group-hover:text-accent-p transition-colors">Rolling z-score (3σ)</span>
               </div>
               <div className="group">
-                <span className="spec-label">Framework</span>
-                <span className="spec-value group-hover:text-accent-c transition-colors">TensorFlow.js 4.2</span>
+                <span className="spec-label">Runtime</span>
+                <span className="spec-value group-hover:text-accent-c transition-colors">On-device JavaScript</span>
               </div>
               <div className="group">
-                <span className="spec-label">Inference Time</span>
-                <span className="spec-value group-hover:text-accent-a transition-colors">0.012ms avg</span>
+                <span className="spec-label">Data Source</span>
+                <span className="spec-value group-hover:text-accent-a transition-colors">Web Bluetooth GATT</span>
               </div>
             </div>
           </section>
@@ -224,24 +288,25 @@ export default function App() {
             </h3>
             <div className="space-y-3">
               <div className="group">
-                <span className="spec-label">Protocol</span>
-                <span className="spec-value group-hover:text-accent-p transition-colors">Bluetooth 5.3 L.E.</span>
+                <span className="spec-label">Device</span>
+                <span className="spec-value group-hover:text-accent-p transition-colors truncate max-w-[150px]">{deviceName || 'Not connected'}</span>
               </div>
               <div className="group">
-                <span className="spec-label">Sampling Rate</span>
-                <span className="spec-value group-hover:text-accent-c transition-colors">1000 Hz / sec</span>
+                <span className="spec-label">GATT Services</span>
+                <span className="spec-value group-hover:text-accent-c transition-colors">{serviceCount || '—'}</span>
               </div>
               <div className="group">
-                <span className="spec-label">Channel</span>
-                <span className="spec-value group-hover:text-accent-a transition-colors">GATT-SEC-9</span>
+                <span className="spec-label">Notifications</span>
+                <span className="spec-value group-hover:text-accent-a transition-colors">{stats.signals.toLocaleString()}</span>
               </div>
             </div>
           </section>
 
-          <section className="panel flex-1 flex flex-col justify-center items-center text-center p-6 border-dashed border-accent-p/30 group cursor-pointer hover:bg-accent-p/5">
+          <button type="button" onClick={exportSignalCsv} className="panel flex-1 flex flex-col justify-center items-center text-center p-6 border-dashed border-accent-p/30 group cursor-pointer hover:bg-accent-p/5">
              <Share2 className="text-accent-p mb-2 group-hover:scale-110 transition-transform" size={24} />
-             <span className="font-mono text-[10px] text-accent-p uppercase tracking-widest">Share Signal Data</span>
-          </section>
+             <span className="font-mono text-[10px] text-accent-p uppercase tracking-widest">Export Signal CSV</span>
+             <span className="font-mono text-[9px] text-white/30 mt-1">{signalValues.length} sample(s)</span>
+          </button>
         </aside>
 
         {/* Center: Hero Viz */}
@@ -257,7 +322,7 @@ export default function App() {
             />
           </div>
           
-          <SignalVisualizer isAnomalyDetected={isAnomalyDetected} />
+          <SignalVisualizer values={signalValues} isAnomalyDetected={isAnomalyDetected} connected={connectionStatus === 'connected'} />
 
           <div className="mt-8 text-center max-w-lg">
             <motion.h1 
@@ -308,20 +373,20 @@ export default function App() {
 
           <section className="panel min-h-[120px] flex flex-col justify-between">
             <div className="flex justify-between items-start">
-               <div className="font-mono text-[9px] text-accent-c tracking-tighter uppercase">Inference Buffer</div>
+               <div className="font-mono text-[9px] text-accent-c tracking-tighter uppercase">Signal Statistics</div>
                <div className="h-4 w-12 bg-white/5 rounded-full overflow-hidden">
-                  <motion.div 
-                    animate={{ width: ['20%', '80%', '40%', '90%', '20%'] }}
-                    transition={{ duration: 3, repeat: Infinity }}
-                    className="h-full bg-accent-c"
-                  />
+                  <div className="h-full bg-accent-c transition-all" style={{ width: `${Math.min(100, (signalValues.length / 500) * 100)}%` }} />
                </div>
             </div>
             <div className="text-2xl font-mono text-white flex items-baseline gap-1">
-              98.2<span className="text-[10px] text-white/40">MSE</span>
+              {mean === null ? '—' : mean.toFixed(1)}<span className="text-[10px] text-white/40">μ</span>
+            </div>
+            <div className="flex justify-between text-[9px] font-mono text-white/40 mt-2">
+              <span>σ {stdDev === null ? '—' : stdDev.toFixed(2)}</span>
+              <span>{signalValues.length} / 500 samples</span>
             </div>
             <div className="h-1 w-full bg-white/5 rounded-full mt-2">
-               <div className="h-full bg-white/20 w-1/3 rounded-full" />
+               <div className="h-full bg-white/20 rounded-full transition-all" style={{ width: `${Math.min(100, (signalValues.length / 500) * 100)}%` }} />
             </div>
           </section>
         </aside>
@@ -345,18 +410,18 @@ export default function App() {
             <span className="text-[10px] uppercase tracking-widest text-accent-c group-hover:opacity-80 transition-opacity">Anomalies Caught</span>
           </div>
 
-          <button className="bg-accent-p text-white px-10 py-3.5 rounded-lg font-mono font-bold text-sm tracking-widest cursor-pointer shadow-[0_0_20px_rgba(124,58,237,0.4)] hover:shadow-[0_0_40px_rgba(124,58,237,0.6)] hover:-translate-y-0.5 transition-all active:scale-95 flex items-center gap-3">
-            DEPLOY SENSOR <ChevronRight size={16} />
+          <button onClick={connectionStatus === 'connected' ? disconnectSensor : connectSensor} disabled={connectionStatus === 'connecting'} className="bg-accent-p text-white px-10 py-3.5 rounded-lg font-mono font-bold text-sm tracking-widest cursor-pointer shadow-[0_0_20px_rgba(124,58,237,0.4)] hover:shadow-[0_0_40px_rgba(124,58,237,0.6)] hover:-translate-y-0.5 transition-all active:scale-95 flex items-center gap-3 disabled:opacity-50">
+            {connectionStatus === 'connecting' ? 'CONNECTING…' : connectionStatus === 'connected' ? 'DISCONNECT SENSOR' : 'CONNECT SENSOR'} <ChevronRight size={16} />
           </button>
 
           <div className="text-center group cursor-default">
-            <span className="block text-2xl font-bold text-white group-hover:text-accent-p transition-colors">{stats.precision}%</span>
-            <span className="text-[10px] uppercase tracking-widest text-accent-c group-hover:opacity-80 transition-opacity">Precision Rate</span>
+            <span className="block text-2xl font-bold text-white group-hover:text-accent-p transition-colors">—</span>
+            <span className="text-[10px] uppercase tracking-widest text-accent-c group-hover:opacity-80 transition-opacity">Precision (needs labels)</span>
           </div>
 
           <div className="text-center group cursor-default">
-            <span className="block text-2xl font-bold text-white group-hover:text-accent-p transition-colors">{stats.serverLoad}KB</span>
-            <span className="text-[10px] uppercase tracking-widest text-accent-c group-hover:opacity-80 transition-opacity">Server Load</span>
+            <span className="block text-2xl font-bold text-white group-hover:text-accent-p transition-colors">{signalValues.length.toLocaleString()}</span>
+            <span className="text-[10px] uppercase tracking-widest text-accent-c group-hover:opacity-80 transition-opacity">Buffer Samples</span>
           </div>
         </footer>
 
